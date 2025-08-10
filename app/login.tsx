@@ -1,21 +1,21 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
+import { Ionicons } from "@expo/vector-icons"
+import { router } from "expo-router"
+import { StatusBar } from "expo-status-bar"
+import { useEffect, useRef, useState } from "react"
 import {
-  View,
-  Text,
+  Animated,
+  Dimensions,
+  Platform,
+  ScrollView,
   StyleSheet,
+  Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
-  Dimensions,
-  Animated,
-  Platform,
   Vibration,
+  View,
 } from "react-native"
-import { StatusBar } from "expo-status-bar"
-import { router } from "expo-router"
-import { Ionicons } from "@expo/vector-icons"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get("window")
@@ -127,7 +127,7 @@ export default function LoginScreen() {
 
     console.log("Login with:", formData, "Remember me:", rememberMe)
     // Add your login logic here
-     router.push("/home");
+     router.push("/(tabs)/home");
   }
 
   const handleSocialLogin = (provider: string) => {

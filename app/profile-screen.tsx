@@ -1,21 +1,20 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Dimensions,
-  Animated,
-  Platform,
-  Vibration,
-  Alert,
-  Switch,
-} from "react-native"
-import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
+import { useEffect, useRef, useState } from "react"
+import {
+  Alert,
+  Animated,
+  Dimensions,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  Vibration,
+  View,
+} from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get("window")
@@ -109,6 +108,7 @@ export default function ProfileScreen({ onBack }: ProfileScreenProps) {
         },
       ]}
     >
+      
       <View style={styles.avatarContainer}>
         <View style={styles.avatar}>
           <Ionicons name="person" size={responsiveFontSize(40)} color="#FFFFFF" />
@@ -134,7 +134,9 @@ export default function ProfileScreen({ onBack }: ProfileScreenProps) {
   )
 
   const renderMenuItem = (icon: string, title: string, subtitle?: string, onPress?: () => void, showArrow = true) => (
+    
     <TouchableOpacity style={styles.menuItem} onPress={onPress} activeOpacity={0.7}>
+      
       <View style={styles.menuItemLeft}>
         <View style={styles.menuIconContainer}>
           <Ionicons name={icon as any} size={responsiveFontSize(20)} color="#56A24B" />
@@ -164,8 +166,10 @@ export default function ProfileScreen({ onBack }: ProfileScreenProps) {
   )
 
   return (
+    
     <View style={[styles.container, { paddingTop: insets.top }]}>
-      <StatusBar style="light" backgroundColor="#56A24B" translucent={false} />
+      
+      
 
       {/* Header */}
       <Animated.View style={[styles.header, { opacity: fadeAnim }]}>

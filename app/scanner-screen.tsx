@@ -1,24 +1,29 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Dimensions,
-  Animated,
-  Platform,
-  Vibration,
-  Alert,
-} from "react-native"
-import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera"
+import { router } from "expo-router"
+import { StatusBar } from "expo-status-bar"
+import { useEffect, useRef, useState } from "react"
+import {
+  ActivityIndicator,
+  Alert,
+  Animated,
+  Dimensions,
+  Image,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  Vibration,
+  View,
+} from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { resolveScannedProduct, type ResolvedProduct } from "../lib/scan-utils"
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get("window")
 
-// Responsive dimensions
+// Responsive helpers
 const responsiveWidth = (percentage: number) => (screenWidth * percentage) / 100
 const responsiveHeight = (percentage: number) => (screenHeight * percentage) / 100
 const responsiveFontSize = (size: number) => {
@@ -27,152 +32,155 @@ const responsiveFontSize = (size: number) => {
   return size * 1.1
 }
 
-interface ScannerScreenProps {
-  onBack: () => void
-  onProductFound: (productId: string) => void
-}
-
-export default function ScannerScreen({ onBack, onProductFound }: ScannerScreenProps) {
+export default function ScannerScreen() {
   const insets = useSafeAreaInsets()
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null)
-  const [scanned, setScanned] = useState(false)
+
+  // Permissions
+  const [permission, requestPermission] = useCameraPermissions()
+
+  // UI state
   const [flashOn, setFlashOn] = useState(false)
   const [scanning, setScanning] = useState(true)
+  const [isResolving, setIsResolving] = useState(false)
+  const [sheetVisible, setSheetVisible] = useState(false)
+  const [product, setProduct] = useState<ResolvedProduct | null>(null)
+  const lastScanAtRef = useRef<number>(0)
 
-  // Animation values
+  // Animations
   const fadeAnim = useRef(new Animated.Value(0)).current
   const scanLineAnim = useRef(new Animated.Value(0)).current
-  const pulseAnim = useRef(new Animated.Value(1)).current
+  const sheetTranslate = useRef(new Animated.Value(responsiveHeight(50))).current // bottom sheet
 
   useEffect(() => {
-    // Request camera permissions
-    requestCameraPermission()
-
-    // Entrance animations
+    // Entrance animation
     Animated.timing(fadeAnim, {
       toValue: 1,
-      duration: 600,
+      duration: 500,
       useNativeDriver: true,
     }).start()
+  }, [])
 
-    // Scanning animation
-    const scanAnimation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(scanLineAnim, {
-          toValue: 1,
-          duration: 2000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(scanLineAnim, {
-          toValue: 0,
-          duration: 2000,
-          useNativeDriver: true,
-        }),
-      ]),
-    )
-
-    // Pulse animation
-    const pulseAnimation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ]),
-    )
+  // Start continuous scanning line animation while scanning is active
+  useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null
 
     if (scanning) {
-      scanAnimation.start()
-      pulseAnimation.start()
+      loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(scanLineAnim, { toValue: 1, duration: 1800, useNativeDriver: true }),
+          Animated.timing(scanLineAnim, { toValue: 0, duration: 1800, useNativeDriver: true }),
+        ]),
+      )
+      loop.start()
     }
 
     return () => {
-      scanAnimation.stop()
-      pulseAnimation.stop()
+      if (loop) loop.stop()
     }
   }, [scanning])
 
-  const requestCameraPermission = async () => {
-    // Simulate permission request
-    setTimeout(() => {
-      setHasPermission(true)
-    }, 1000)
+  // Bottom sheet controls
+  const openSheet = () => {
+    setSheetVisible(true)
+    Animated.timing(sheetTranslate, {
+      toValue: 0,
+      duration: 260,
+      useNativeDriver: true,
+    }).start()
   }
 
-  const handleBarCodeScanned = ({ type, data }: { type: string; data: string }) => {
-    setScanned(true)
-    setScanning(false)
-
-    if (Platform.OS === "ios") {
-      Vibration.vibrate([100])
-    }
-
-    // Simulate product lookup
-    setTimeout(() => {
-      Alert.alert("Product Found!", `Scanned: ${data}\nProduct: Fresh Organic Tomatoes\nPrice: ₵15.67`, [
-        {
-          text: "View Product",
-          onPress: () => {
-            onProductFound(data)
-            onBack()
-          },
-        },
-        {
-          text: "Scan Again",
-          onPress: () => {
-            setScanned(false)
-            setScanning(true)
-          },
-        },
-      ])
-    }, 500)
+  const closeSheet = () => {
+    Animated.timing(sheetTranslate, {
+      toValue: responsiveHeight(50),
+      duration: 240,
+      useNativeDriver: true,
+    }).start(() => setSheetVisible(false))
   }
 
   const handleBack = () => {
-    if (Platform.OS === "ios") {
-      Vibration.vibrate([5])
+    if (Platform.OS === "ios") Vibration.vibrate([5])
+    router.back()
+  }
+
+  const onBarcodeScanned = async (result: BarcodeScanningResult) => {
+    // Debounce scanning events
+    const now = Date.now()
+    if (now - lastScanAtRef.current < 1500) return
+    lastScanAtRef.current = now
+
+    if (!result?.data) return
+
+    setScanning(false)
+    setIsResolving(true)
+    if (Platform.OS === "ios") Vibration.vibrate([15])
+
+    try {
+      const resolved = await resolveScannedProduct(result.data, result.type)
+      setProduct(resolved)
+      setIsResolving(false)
+      openSheet()
+    } catch (e) {
+      setIsResolving(false)
+      Alert.alert("Scan Error", "We couldn't identify this code. Please try again.")
+      setScanning(true)
     }
-    onBack()
   }
 
-  const toggleFlash = () => {
-    setFlashOn(!flashOn)
-    if (Platform.OS === "ios") {
-      Vibration.vibrate([5])
+  const onScanAgain = () => {
+    closeSheet()
+    setProduct(null)
+    setScanning(true)
+    if (Platform.OS === "ios") Vibration.vibrate([5])
+  }
+
+  const onViewProduct = () => {
+    if (!product) return
+    closeSheet()
+    if (Platform.OS === "ios") Vibration.vibrate([10])
+
+    if (product.source === "local" && product.localProductId) {
+      router.push({
+        pathname: "/product-detail-screen",
+        params: { productId: String(product.localProductId) },
+      })
+    } else {
+      // Navigate to a dedicated scanned product screen for external products
+      router.push({
+        pathname: "/scanned-product-screen",
+        params: {
+          name: product.name ?? "",
+          brand: product.brand ?? "",
+          imageUrl: product.imageUrl ?? "",
+          barcode: product.barcode ?? "",
+          price: product.price ? String(product.price) : "",
+          weight: product.weight ?? "",
+          origin: product.origin ?? "",
+        },
+      })
     }
   }
 
-  const simulateScan = () => {
-    // Simulate a successful scan for demo purposes
-    handleBarCodeScanned({ type: "qr", data: "SAMBO_TOMATO_001" })
-  }
-
-  if (hasPermission === null) {
+  // Permission states
+  if (!permission) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar style="light" backgroundColor="#000000" translucent={false} />
-        <View style={styles.permissionContainer}>
-          <Ionicons name="camera-outline" size={responsiveFontSize(64)} color="#CCCCCC" />
-          <Text style={styles.permissionText}>Requesting camera permission...</Text>
+        <StatusBar style="light" translucent />
+        <View style={styles.centerContent}>
+          <ActivityIndicator size="large" color="#56A24B" />
+          <Text style={styles.permissionText}>Checking camera permission...</Text>
         </View>
       </View>
     )
   }
 
-  if (hasPermission === false) {
+  if (!permission.granted) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar style="light" backgroundColor="#000000" translucent={false} />
-        <View style={styles.permissionContainer}>
-          <Ionicons name="camera-off-outline" size={responsiveFontSize(64)} color="#E74C3C" />
-          <Text style={styles.permissionText}>Camera permission denied</Text>
-          <TouchableOpacity style={styles.permissionButton} onPress={requestCameraPermission} activeOpacity={0.8}>
+        <StatusBar style="light" translucent />
+        <View style={styles.centerContent}>
+          <Ionicons name="camera-outline" size={responsiveFontSize(64)} color="#CCCCCC" />
+          <Text style={styles.permissionText}>We need your permission to use the camera</Text>
+          <TouchableOpacity style={styles.permissionButton} onPress={requestPermission} activeOpacity={0.85}>
             <Text style={styles.permissionButtonText}>Grant Permission</Text>
           </TouchableOpacity>
         </View>
@@ -181,113 +189,206 @@ export default function ScannerScreen({ onBack, onProductFound }: ScannerScreenP
   }
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <StatusBar style="light" backgroundColor="#000000" translucent={false} />
+    <View style={styles.container}>
+      <StatusBar style="light" translucent />
 
-      {/* Camera View Simulation */}
-      <View style={styles.cameraContainer}>
-        <View style={styles.cameraView}>
-          <Text style={styles.cameraPlaceholder}>📷 Camera View</Text>
+      {/* Camera */}
+      <CameraView
+        style={StyleSheet.absoluteFill}
+        facing="back"
+        enableZoomGesture
+        barcodeScannerSettings={{
+          barcodeTypes: [
+            "qr",
+            "pdf417",
+            "code128",
+            "code39",
+            "code93",
+            "codabar",
+            "ean13",
+            "ean8",
+            "upc_a",
+            "upc_e",
+            "itf14",
+            "aztec",
+            "datamatrix",
+          ],
+        }}
+        onBarcodeScanned={scanning ? onBarcodeScanned : undefined}
+        torch={flashOn ? "on" : "off"}
+      />
+
+      {/* Top overlay to ensure OS time/battery remain visible */}
+      <View style={[styles.statusBarOverlay, { height: insets.top + responsiveHeight(1.5) }]} />
+
+      {/* Header Controls */}
+      <Animated.View style={[styles.headerControls, { opacity: fadeAnim, paddingTop: insets.top }]}>
+        <TouchableOpacity
+          style={styles.iconButton}
+          onPress={handleBack}
+          activeOpacity={0.7}
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="chevron-back" size={responsiveFontSize(28)} color="#FFFFFF" />
+        </TouchableOpacity>
+
+        <Text style={styles.headerTitle}>Scan Product</Text>
+
+        <TouchableOpacity
+          style={styles.iconButton}
+          onPress={() => {
+            setFlashOn((f) => !f)
+            if (Platform.OS === "ios") Vibration.vibrate([5])
+          }}
+          activeOpacity={0.7}
+          accessibilityLabel="Toggle flashlight"
+        >
+          <Ionicons
+            name={flashOn ? "flash" : "flash-off"}
+            size={responsiveFontSize(24)}
+            color={flashOn ? "#FBC02D" : "#FFFFFF"}
+          />
+        </TouchableOpacity>
+      </Animated.View>
+
+      {/* Scanner frame and animated line */}
+      <Animated.View style={[styles.overlayContainer, { opacity: fadeAnim }]}>
+        <View style={styles.scannerFrame}>
+          <View style={[styles.corner, styles.topLeft]} />
+          <View style={[styles.corner, styles.topRight]} />
+          <View style={[styles.corner, styles.bottomLeft]} />
+          <View style={[styles.corner, styles.bottomRight]} />
+
+          {scanning && (
+            <Animated.View
+              style={[
+                styles.scanLine,
+                {
+                  transform: [
+                    {
+                      translateY: scanLineAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0, responsiveHeight(30)],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            />
+          )}
         </View>
 
-        {/* Scanning Overlay */}
-        <Animated.View style={[styles.scannerOverlay, { opacity: fadeAnim }]}>
-          {/* Corner Brackets */}
-          <View style={styles.scannerFrame}>
-            <View style={[styles.corner, styles.topLeft]} />
-            <View style={[styles.corner, styles.topRight]} />
-            <View style={[styles.corner, styles.bottomLeft]} />
-            <View style={[styles.corner, styles.bottomRight]} />
+        <View style={styles.instructions}>
+          <Text style={styles.instructionsTitle}>{scanning ? "Align code within the frame" : "Hold on..."}</Text>
+          <Text style={styles.instructionsText}>
+            {scanning ? "We’ll automatically detect QR or barcodes" : "Processing your scan"}
+          </Text>
+        </View>
+      </Animated.View>
 
-            {/* Scanning Line */}
-            {scanning && (
-              <Animated.View
-                style={[
-                  styles.scanLine,
-                  {
-                    transform: [
-                      {
-                        translateY: scanLineAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [0, responsiveHeight(30)],
-                        }),
-                      },
-                    ],
-                  },
-                ]}
-              />
+      {/* Bottom controls */}
+      <Animated.View style={[styles.bottomBar, { opacity: fadeAnim }]}>
+        <View style={styles.bottomControls}>
+          <View style={styles.bottomHint}>
+            <Ionicons name="information-circle-outline" size={responsiveFontSize(16)} color="rgba(255,255,255,0.9)" />
+            <Text style={styles.bottomHintText}>Point the camera steadily at the code</Text>
+          </View>
+          {!scanning && (
+            <TouchableOpacity style={styles.scanAgainInline} onPress={onScanAgain} activeOpacity={0.8}>
+              <Ionicons name="scan" size={responsiveFontSize(18)} color="#FFFFFF" />
+              <Text style={styles.scanAgainInlineText}>Scan again</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </Animated.View>
+
+      {/* Resolving overlay */}
+      {isResolving && (
+        <View style={styles.resolvingOverlay} pointerEvents="none">
+          <ActivityIndicator size="large" color="#56A24B" />
+        </View>
+      )}
+
+      {/* Bottom Sheet: Product Preview */}
+      {sheetVisible && product && (
+        <Animated.View
+          style={[
+            styles.sheetContainer,
+            {
+              transform: [{ translateY: sheetTranslate }],
+            },
+          ]}
+        >
+          <View style={styles.sheetHandle} />
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>Product Found</Text>
+            {product.source === "off" ? (
+              <View style={styles.sourceTag}>
+                <Text style={styles.sourceTagText}>Open Food Facts</Text>
+              </View>
+            ) : (
+              <View style={[styles.sourceTag, { backgroundColor: "rgba(86,162,75,0.12)", borderColor: "#56A24B" }]}>
+                <Text style={[styles.sourceTagText, { color: "#2D5A27" }]}>Local Catalog</Text>
+              </View>
             )}
           </View>
 
-          {/* Instructions */}
-          <Animated.View
-            style={[
-              styles.instructionsContainer,
-              {
-                transform: [{ scale: pulseAnim }],
-              },
-            ]}
-          >
-            <Text style={styles.instructionsTitle}>{scanning ? "Scanning for products..." : "Scan complete!"}</Text>
-            <Text style={styles.instructionsText}>
-              {scanning
-                ? "Position the barcode or QR code within the frame"
-                : "Product information retrieved successfully"}
-            </Text>
-          </Animated.View>
-        </Animated.View>
+          <View style={styles.sheetContent}>
+            <View style={styles.productRow}>
+              {product.imageUrl ? (
+                <Image
+                  source={{ uri: product.imageUrl }}
+                  style={styles.productThumb}
+                  resizeMode="cover"
+                  accessible
+                  accessibilityLabel="Scanned product image"
+                />
+              ) : product.localImage ? (
+                <Image source={product.localImage} style={styles.productThumb} resizeMode="cover" />
+              ) : (
+                <View
+                  style={[
+                    styles.productThumb,
+                    { alignItems: "center", justifyContent: "center", backgroundColor: "#F1F1F1" },
+                  ]}
+                >
+                  <Ionicons name="image-outline" size={responsiveFontSize(28)} color="#999999" />
+                </View>
+              )}
 
-        {/* Header Controls */}
-        <Animated.View style={[styles.headerControls, { opacity: fadeAnim }]}>
-          <TouchableOpacity style={styles.backButton} onPress={handleBack} activeOpacity={0.7}>
-            <Ionicons name="chevron-back" size={responsiveFontSize(28)} color="#FFFFFF" />
-          </TouchableOpacity>
-
-          <Text style={styles.headerTitle}>Scanner</Text>
-
-          <TouchableOpacity style={styles.flashButton} onPress={toggleFlash} activeOpacity={0.7}>
-            <Ionicons
-              name={flashOn ? "flash" : "flash-off"}
-              size={responsiveFontSize(24)}
-              color={flashOn ? "#FBC02D" : "#FFFFFF"}
-            />
-          </TouchableOpacity>
-        </Animated.View>
-
-        {/* Bottom Controls */}
-        <Animated.View style={[styles.bottomControls, { opacity: fadeAnim }]}>
-          <View style={styles.controlsContainer}>
-            <TouchableOpacity style={styles.galleryButton} activeOpacity={0.7}>
-              <Ionicons name="images-outline" size={responsiveFontSize(24)} color="#FFFFFF" />
-              <Text style={styles.controlButtonText}>Gallery</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.scanButton, scanning && styles.scanButtonActive]}
-              onPress={simulateScan}
-              activeOpacity={0.8}
-            >
-              <View style={styles.scanButtonInner}>
-                <Ionicons name="scan" size={responsiveFontSize(32)} color="#FFFFFF" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.productName}>{product.name ?? "Unknown product"}</Text>
+                {!!product.brand && <Text style={styles.productBrand}>{product.brand}</Text>}
+                {!!product.barcode && (
+                  <View style={styles.metaRow}>
+                    <Ionicons name="barcode-outline" size={responsiveFontSize(14)} color="#666666" />
+                    <Text style={styles.metaText}>{product.barcode}</Text>
+                  </View>
+                )}
+                {product.weight || product.price ? (
+                  <View style={styles.metaRow}>
+                    {product.price ? (
+                      <Text style={styles.metaText}>{`₵${Number(product.price).toFixed(2)}`}</Text>
+                    ) : null}
+                    {product.weight ? (
+                      <Text style={[styles.metaText, { marginLeft: responsiveWidth(2) }]}>{product.weight}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.historyButton} activeOpacity={0.7}>
-              <Ionicons name="time-outline" size={responsiveFontSize(24)} color="#FFFFFF" />
-              <Text style={styles.controlButtonText}>History</Text>
-            </TouchableOpacity>
+            </View>
           </View>
 
-          <View style={styles.tipContainer}>
-            <Ionicons
-              name="information-circle-outline"
-              size={responsiveFontSize(16)}
-              color="rgba(255, 255, 255, 0.8)"
-            />
-            <Text style={styles.tipText}>Tap the scan button to simulate scanning</Text>
+          <View style={styles.sheetActions}>
+            <TouchableOpacity style={styles.secondaryButton} onPress={onScanAgain} activeOpacity={0.85}>
+              <Text style={styles.secondaryButtonText}>Scan Again</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.primaryButton} onPress={onViewProduct} activeOpacity={0.9}>
+              <Text style={styles.primaryButtonText}>View Product</Text>
+            </TouchableOpacity>
           </View>
         </Animated.View>
-      </View>
+      )}
     </View>
   )
 }
@@ -298,97 +399,91 @@ const styles = StyleSheet.create({
     backgroundColor: "#000000",
   },
 
-  // Permission Styles
-  permissionContainer: {
+  // Top overlay strip to keep OS time/battery readable over camera
+  statusBarOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: "rgba(0,0,0,0.35)",
+    zIndex: 2,
+  },
+
+  centerContent: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: responsiveWidth(8),
+    gap: responsiveHeight(2),
   },
   permissionText: {
-    fontSize: responsiveFontSize(18),
+    fontSize: responsiveFontSize(16),
     fontWeight: "600",
     color: "#FFFFFF",
     textAlign: "center",
-    marginTop: responsiveHeight(2),
-    marginBottom: responsiveHeight(3),
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
+    opacity: 0.9,
+    paddingHorizontal: responsiveWidth(8),
   },
   permissionButton: {
     backgroundColor: "#56A24B",
     borderRadius: responsiveWidth(6),
     paddingHorizontal: responsiveWidth(8),
     paddingVertical: responsiveHeight(1.5),
+    marginTop: responsiveHeight(1),
   },
   permissionButtonText: {
     fontSize: responsiveFontSize(16),
     fontWeight: "700",
     color: "#FFFFFF",
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
   },
 
-  // Camera Styles
-  cameraContainer: {
-    flex: 1,
-    position: "relative",
-  },
-  cameraView: {
-    flex: 1,
-    backgroundColor: "#1A1A1A",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cameraPlaceholder: {
-    fontSize: responsiveFontSize(48),
-    color: "#666666",
-  },
-
-  // Scanner Overlay
-  scannerOverlay: {
+  headerControls: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
-    bottom: 0,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: responsiveWidth(4),
+    paddingBottom: responsiveHeight(1.5),
+    paddingTop: responsiveHeight(2),
+    backgroundColor: "rgba(0,0,0,0.15)",
+    zIndex: 3,
+  },
+  iconButton: {
+    padding: responsiveWidth(2),
+  },
+  headerTitle: {
+    fontSize: responsiveFontSize(18),
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+
+  overlayContainer: {
+    position: "absolute",
+    top: responsiveHeight(12),
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    zIndex: 1,
   },
   scannerFrame: {
-    width: responsiveWidth(70),
+    width: responsiveWidth(75),
     height: responsiveHeight(35),
     position: "relative",
   },
   corner: {
     position: "absolute",
-    width: responsiveWidth(6),
-    height: responsiveWidth(6),
+    width: responsiveWidth(7),
+    height: responsiveWidth(7),
     borderColor: "#56A24B",
     borderWidth: 3,
   },
-  topLeft: {
-    top: 0,
-    left: 0,
-    borderRightWidth: 0,
-    borderBottomWidth: 0,
-  },
-  topRight: {
-    top: 0,
-    right: 0,
-    borderLeftWidth: 0,
-    borderBottomWidth: 0,
-  },
-  bottomLeft: {
-    bottom: 0,
-    left: 0,
-    borderRightWidth: 0,
-    borderTopWidth: 0,
-  },
-  bottomRight: {
-    bottom: 0,
-    right: 0,
-    borderLeftWidth: 0,
-    borderTopWidth: 0,
-  },
+  topLeft: { top: 0, left: 0, borderRightWidth: 0, borderBottomWidth: 0 },
+  topRight: { top: 0, right: 0, borderLeftWidth: 0, borderBottomWidth: 0 },
+  bottomLeft: { bottom: 0, left: 0, borderRightWidth: 0, borderTopWidth: 0 },
+  bottomRight: { bottom: 0, right: 0, borderLeftWidth: 0, borderTopWidth: 0 },
+
   scanLine: {
     position: "absolute",
     left: 0,
@@ -401,121 +496,185 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
 
-  // Instructions
-  instructionsContainer: {
-    position: "absolute",
-    bottom: -responsiveHeight(12),
+  instructions: {
+    marginTop: responsiveHeight(2),
     alignItems: "center",
-    paddingHorizontal: responsiveWidth(8),
+    paddingHorizontal: responsiveWidth(6),
   },
   instructionsTitle: {
-    fontSize: responsiveFontSize(18),
+    fontSize: responsiveFontSize(16),
     fontWeight: "700",
     color: "#FFFFFF",
-    textAlign: "center",
-    marginBottom: responsiveHeight(1),
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
+    marginBottom: responsiveHeight(0.5),
   },
   instructionsText: {
-    fontSize: responsiveFontSize(14),
+    fontSize: responsiveFontSize(13),
     fontWeight: "500",
-    color: "rgba(255, 255, 255, 0.8)",
+    color: "rgba(255,255,255,0.85)",
     textAlign: "center",
-    lineHeight: responsiveFontSize(20),
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
   },
 
-  // Header Controls
-  headerControls: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: responsiveWidth(4),
-    paddingVertical: responsiveHeight(2),
-    backgroundColor: "rgba(0, 0, 0, 0.3)",
-  },
-  backButton: {
-    padding: responsiveWidth(2),
-  },
-  headerTitle: {
-    fontSize: responsiveFontSize(20),
-    fontWeight: "700",
-    color: "#FFFFFF",
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
-  },
-  flashButton: {
-    padding: responsiveWidth(2),
-  },
-
-  // Bottom Controls
-  bottomControls: {
+  bottomBar: {
     position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: "rgba(0, 0, 0, 0.8)",
-    paddingVertical: responsiveHeight(3),
+    backgroundColor: "rgba(0,0,0,0.75)",
+    paddingVertical: responsiveHeight(2),
+    zIndex: 2,
   },
-  controlsContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-around",
-    paddingHorizontal: responsiveWidth(8),
-    marginBottom: responsiveHeight(2),
+  bottomControls: {
+    gap: responsiveHeight(1.5),
   },
-  galleryButton: {
-    alignItems: "center",
-  },
-  historyButton: {
-    alignItems: "center",
-  },
-  controlButtonText: {
-    fontSize: responsiveFontSize(12),
-    fontWeight: "500",
-    color: "#FFFFFF",
-    marginTop: responsiveHeight(0.5),
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
-  },
-  scanButton: {
-    width: responsiveWidth(20),
-    height: responsiveWidth(20),
-    borderRadius: responsiveWidth(10),
-    backgroundColor: "rgba(86, 162, 75, 0.3)",
-    borderWidth: 3,
-    borderColor: "#56A24B",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  scanButtonActive: {
-    backgroundColor: "rgba(86, 162, 75, 0.5)",
-    shadowColor: "#56A24B",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-  },
-  scanButtonInner: {
-    width: responsiveWidth(16),
-    height: responsiveWidth(16),
-    borderRadius: responsiveWidth(8),
-    backgroundColor: "#56A24B",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tipContainer: {
+  bottomHint: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: responsiveWidth(4),
     gap: responsiveWidth(2),
   },
-  tipText: {
+  bottomHintText: {
     fontSize: responsiveFontSize(12),
-    fontWeight: "500",
-    color: "rgba(255, 255, 255, 0.8)",
-    fontFamily: Platform.OS === "ios" ? "System" : "Roboto",
+    fontWeight: "600",
+    color: "rgba(255,255,255,0.9)",
+  },
+  scanAgainInline: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: responsiveWidth(2),
+    paddingHorizontal: responsiveWidth(4),
+    paddingVertical: responsiveHeight(1),
+    borderRadius: responsiveWidth(6),
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.25)",
+  },
+  scanAgainInlineText: {
+    fontSize: responsiveFontSize(14),
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+
+  resolvingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  // Bottom Sheet
+  sheetContainer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: responsiveWidth(6),
+    borderTopRightRadius: responsiveWidth(6),
+    paddingBottom: responsiveHeight(3),
+    paddingHorizontal: responsiveWidth(4),
+    paddingTop: responsiveHeight(1),
+    elevation: 12,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    zIndex: 4,
+  },
+  sheetHandle: {
+    alignSelf: "center",
+    width: responsiveWidth(12),
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#E0E0E0",
+    marginBottom: responsiveHeight(1),
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: responsiveHeight(1),
+  },
+  sourceTag: {
+    paddingHorizontal: responsiveWidth(2.5),
+    paddingVertical: responsiveHeight(0.5),
+    backgroundColor: "rgba(0,0,0,0.05)",
+    borderRadius: responsiveWidth(3),
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.08)",
+  },
+  sourceTagText: {
+    fontSize: responsiveFontSize(11),
+    fontWeight: "700",
+    color: "#444444",
+  },
+  sheetTitle: {
+    fontSize: responsiveFontSize(18),
+    fontWeight: "800",
+    color: "#1E1E1E",
+  },
+  sheetContent: {
+    paddingVertical: responsiveHeight(1.5),
+  },
+  productRow: {
+    flexDirection: "row",
+    gap: responsiveWidth(3),
+    alignItems: "center",
+  },
+  productThumb: {
+    width: responsiveWidth(22),
+    height: responsiveWidth(22),
+    borderRadius: responsiveWidth(2),
+    backgroundColor: "#F5F5F5",
+    overflow: "hidden",
+  },
+  productName: {
+    fontSize: responsiveFontSize(16),
+    fontWeight: "800",
+    color: "#000000",
+    marginBottom: responsiveHeight(0.5),
+  },
+  productBrand: {
+    fontSize: responsiveFontSize(13),
+    fontWeight: "700",
+    color: "rgba(0,0,0,0.6)",
+    marginBottom: responsiveHeight(0.5),
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: responsiveWidth(1.5),
+  },
+  metaText: {
+    fontSize: responsiveFontSize(12),
+    fontWeight: "600",
+    color: "#444444",
+  },
+  sheetActions: {
+    flexDirection: "row",
+    gap: responsiveWidth(3),
+    marginTop: responsiveHeight(2),
+  },
+  secondaryButton: {
+    flex: 1,
+    backgroundColor: "rgba(102,102,102,0.08)",
+    paddingVertical: responsiveHeight(1.5),
+    borderRadius: responsiveWidth(3),
+    alignItems: "center",
+  },
+  secondaryButtonText: {
+    fontSize: responsiveFontSize(16),
+    fontWeight: "800",
+    color: "#444444",
+  },
+  primaryButton: {
+    flex: 1,
+    backgroundColor: "#56A24B",
+    paddingVertical: responsiveHeight(1.5),
+    borderRadius: responsiveWidth(3),
+    alignItems: "center",
+  },
+  primaryButtonText: {
+    fontSize: responsiveFontSize(16),
+    fontWeight: "800",
+    color: "#FFFFFF",
   },
 })

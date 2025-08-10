@@ -1,21 +1,21 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Dimensions,
-  Animated,
-  Platform,
-  Vibration,
-  FlatList,
-  Alert,
-  TextInput,
-} from "react-native"
-import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
+import { StatusBar } from "expo-status-bar"
+import { useEffect, useRef, useState } from "react"
+import {
+  Alert,
+  Animated,
+  Dimensions,
+  FlatList,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  Vibration,
+  View,
+} from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get("window")
